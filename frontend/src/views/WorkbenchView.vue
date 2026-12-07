@@ -60,6 +60,24 @@
             >
               {{ action }}
             </button>
+            <button
+              v-if="meta.key === 'pest_control'"
+              class="link"
+              type="button"
+              :data-testid="`detail-${row.id}`"
+              @click="openDetail(row)"
+            >
+              轮次详情
+            </button>
+            <button
+              v-if="meta.key === 'risk_assess'"
+              class="link"
+              type="button"
+              :data-testid="`risk-detail-${row.id}`"
+              @click="openDetail(row)"
+            >
+              处置核对
+            </button>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -69,6 +87,115 @@
         </tr>
       </tbody>
     </table></div>
+
+    <!-- 轮次台账 / 处置核对：同一记录上分辨每轮开始、用药和控制结果 -->
+    <div v-if="detailRow" class="modal-backdrop" :data-testid="`detail-modal-${meta.key}`" @click.self="detailRow = null">
+      <div class="modal detail-modal">
+        <header class="detail-head">
+          <h3>{{ meta.key === 'pest_control' ? '防治轮次详情' : '风险处置核对' }} · {{ detailCode }}</h3>
+          <button class="btn ghost" type="button" @click="detailRow = null">关闭</button>
+        </header>
+
+        <div class="detail-summary">
+          <span v-for="item in detailSummary" :key="item.label" class="detail-chip">
+            {{ item.label }}：{{ item.value || '—' }}
+          </span>
+        </div>
+
+        <div v-if="detailRounds.length" class="round-list">
+          <article
+            v-for="round in detailRounds"
+            :key="round.轮次"
+            class="round-card"
+            :class="roundClass(round)"
+            :data-testid="`round-${round.轮次}`"
+          >
+            <header class="round-head">
+              <strong>{{ round.轮次 }} · {{ round.状态 }}</strong>
+              <span class="round-time">开始 {{ round.开始时间 || '—' }}</span>
+            </header>
+            <p class="round-line">
+              <span>用药：</span>
+              <span v-if="roundMedication(round).length">
+                <em v-for="med in roundMedication(round)" :key="med.记录编号" class="med-chip">
+                  {{ med.区段 }}｜{{ med.用药 }}｜{{ med.时间 }}
+                </em>
+              </span>
+              <span v-else class="muted">待用药</span>
+            </p>
+            <p class="round-line">
+              <span>控制：</span>
+              <span v-if="roundControl(round)">
+                {{ roundControl(round)?.结果 }}｜凭据 {{ roundControl(round)?.凭据编号 }}｜确认 {{ roundControl(round)?.确认时间 }}
+              </span>
+              <span v-else class="muted">尚无正式控制结果</span>
+            </p>
+            <p v-if="round.来源接档" class="round-line muted">
+              接档自 {{ round.来源接档.原轮次 }}（{{ round.来源接档.接档编号 }}，{{ round.来源接档.接档时间 }}）
+            </p>
+            <p v-if="round.复发接档" class="round-line muted">
+              已接档至 {{ round.复发接档.目标轮次 }}（{{ round.复发接档.接档编号 }}，{{ round.复发接档.接档时间 }}）
+            </p>
+            <p v-if="round.回执历史?.length" class="round-line">
+              <span>回执历史：</span>
+              <span v-for="receipt in round.回执历史" :key="receipt.回执编号" class="receipt-chip" :class="{ late: receipt.状态 === '迟到' }">
+                {{ receipt.回执编号 }}｜{{ receipt.状态 || (receipt.生效 ? '生效' : '留档') }}｜{{ receipt.收到时间 || receipt.提交时间 || '—' }}
+              </span>
+            </p>
+            <p v-if="round.风险处置证明?.length" class="round-line">
+              <span>风险处置证明：</span>
+              <span v-for="proof in round.风险处置证明" :key="proof.证明编号">
+                {{ proof.证明编号 }}（{{ proof.控制凭据 }}，{{ proof.记录时间 }}）
+              </span>
+            </p>
+            <p v-if="round.复发报告" class="round-line muted">
+              复发报告：{{ round.复发报告.报告时间 }} · {{ round.复发报告.说明 }}
+            </p>
+          </article>
+        </div>
+
+        <div v-if="detailWork.length" class="round-list">
+          <h4>现场作业</h4>
+          <article v-for="work in detailWork" :key="work.作业编号" class="round-card">
+            <header class="round-head">
+              <strong>{{ work.作业编号 }} · {{ work.批准状态 || work.状态 }}</strong>
+              <span class="round-time">批准依据 {{ work.批准依据 || '—' }}</span>
+            </header>
+            <p v-for="(segment, name) in work.区段明细 || {}" :key="name" class="round-line">
+              {{ name }}：{{ segment.状态 }}
+              <span v-if="segment.轮次" class="muted">（{{ segment.轮次 }}）</span>
+              <span v-if="segment.关闭依据" class="muted"> · 关闭依据 {{ segment.关闭依据 }}</span>
+            </p>
+            <p v-if="work.指派?.length" class="round-line">
+              <span>有效指派：</span>
+              <span v-for="assignment in work.指派" :key="assignment.指派编号" class="receipt-chip" :class="{ late: assignment.状态 !== '有效' }">
+                {{ assignment.区段 }}｜{{ assignment.轮次 }}｜{{ assignment.状态 }}
+              </span>
+            </p>
+          </article>
+        </div>
+
+        <div v-if="meta.key === 'risk_assess'" class="round-list">
+          <h4>关联防治轮次（处置前核对）</h4>
+          <p v-if="!detailRounds.length" class="muted">该评估未关联有轮次台账的防治记录。</p>
+          <p v-else class="round-line muted">
+            正在处置：{{ detailRow?.关联防治 || '—' }} {{ detailRow?.处置轮次 || '—' }}；
+            控制依据 {{ detailRow?.控制依据 || '—' }}；
+            受控区段 {{ formatList(detailRow?.受控区段) }}；
+            未执行区段 {{ formatList(detailRow?.未执行区段) }}。
+          </p>
+        </div>
+
+        <div class="page-actions detail-actions">
+          <RouterLink v-if="meta.key === 'pest_control'" class="btn" :to="{ path: '/risk_assess', query: { from_pest: detailCode, 防治编号: detailCode } }">
+            跳转风险评估处置
+          </RouterLink>
+          <RouterLink v-if="meta.key === 'risk_assess'" class="btn" :to="riskReturnLink">
+            返回原防治列表核对
+          </RouterLink>
+        </div>
+      </div>
+    </div>
 
     <div v-if="showCreate" class="modal-backdrop" data-testid="create-modal">
       <form class="modal" @submit.prevent="submitCreate">
@@ -95,6 +222,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 
 import {
   createEntry,
@@ -103,9 +231,41 @@ import {
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
+import { fetchJson } from '@/api/client'
 import type { EntryRow } from '@/data/types'
 
+type RoundRow = {
+  轮次: string
+  状态: string
+  开始时间?: string
+  用药记录?: { 记录编号?: string; 区段?: string; 用药?: string; 时间?: string }[]
+  控制结果?: { 结果: string; 凭据编号: string; 确认时间: string } | null
+  来源接档?: { 原轮次: string; 接档编号: string; 接档时间: string } | null
+  复发接档?: { 目标轮次: string; 接档编号: string; 接档时间: string } | null
+  回执历史?: { 回执编号: string; 状态?: string; 生效?: boolean; 收到时间?: string; 提交时间?: string }[]
+  风险处置证明?: { 证明编号: string; 控制凭据: string; 记录时间: string }[]
+  复发报告?: { 报告时间: string; 说明: string } | null
+}
+
+type DetailRow = EntryRow & {
+  轮次?: RoundRow[]
+  现场作业?: {
+    作业编号: string
+    批准状态?: string
+    批准依据?: string
+    状态?: string
+    区段明细?: Record<string, { 状态?: string; 轮次?: string; 关闭依据?: string }>
+    指派?: { 指派编号: string; 区段: string; 轮次: string; 状态: string }[]
+  }[]
+  关联防治?: string
+  处置轮次?: string
+  控制依据?: string
+  受控区段?: string[]
+  未执行区段?: string[]
+}
+
 const props = defineProps<{ moduleKey: string }>()
+const route = useRoute()
 const meta = moduleMeta(props.moduleKey)
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
@@ -115,6 +275,7 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const detailRow = ref<DetailRow | null>(null)
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -129,6 +290,57 @@ const statusSummary = computed(() =>
     count: rows.value.filter((row) => String(row.status) === status).length,
   })),
 )
+
+const detailCode = computed(() => {
+  if (!detailRow.value) return ''
+  return String(detailRow.value['防治编号'] ?? detailRow.value['评估编号'] ?? detailRow.value.id)
+})
+const detailRounds = computed(() => detailRow.value?.轮次 ?? [])
+const detailWork = computed(() => detailRow.value?.现场作业 ?? [])
+const detailSummary = computed(() => {
+  if (!detailRow.value) return []
+  if (meta.key === 'pest_control') {
+    return [
+      { label: '当前轮次', value: String(detailRow.value['当前轮次'] ?? '—') },
+      { label: '可办轮次', value: String(detailRow.value['可办轮次'] ?? '无') },
+      { label: '控制凭据', value: String(detailRow.value['控制凭据'] ?? '无') },
+      { label: '当前轮用药', value: String(detailRow.value['当前轮用药'] ?? '待用药') },
+    ]
+  }
+  return [
+    { label: '绑定防治', value: String(detailRow.value['关联防治'] ?? '—') },
+    { label: '处置轮次', value: String(detailRow.value['处置轮次'] ?? '—') },
+    { label: '控制依据', value: String(detailRow.value['控制依据'] ?? '—') },
+    { label: '受控区段', value: formatList(detailRow.value['受控区段']) },
+  ]
+})
+const riskReturnLink = computed(() => {
+  const code = detailRow.value?.['关联防治']
+  return code
+    ? { path: '/pest_control', query: { 防治编号: String(code) } }
+    : { path: '/pest_control' }
+})
+
+function roundMedication(round: RoundRow) {
+  return round.用药记录 ?? []
+}
+
+function roundControl(round: RoundRow) {
+  return round.控制结果 ?? null
+}
+
+function roundClass(round: RoundRow) {
+  return {
+    controlled: round.状态 === '已控制',
+    recurring: round.状态 === '反复发生',
+    active: round.状态 === '防治中',
+  }
+}
+
+function formatList(value: unknown) {
+  if (Array.isArray(value)) return value.join('、') || '无'
+  return value ? String(value) : '无'
+}
 
 function resetFilters() {
   filters.value = {}
@@ -165,6 +377,15 @@ async function submitCreate() {
   }
 }
 
+async function openDetail(row: EntryRow) {
+  errorMessage.value = ''
+  try {
+    detailRow.value = await fetchJson<DetailRow>(`/api/${meta.key}/${row.id}`)
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '详情读取失败'
+  }
+}
+
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
   try {
@@ -190,5 +411,28 @@ async function reload() {
   }
 }
 
-onMounted(reload)
+onMounted(() => {
+  const pestCode = route.query['from_pest'] ?? route.query['防治编号']
+  if (pestCode) filters.value['防治编号'] = String(pestCode)
+  void reload()
+})
 </script>
+
+<style scoped>
+.detail-modal { width: min(760px, 100%); }
+.detail-head { display: flex; justify-content: space-between; align-items: center; }
+.detail-summary { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
+.detail-chip { background: #eef4f2; border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px; font-size: 12px; }
+.round-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+.round-card { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: #fff; }
+.round-card.controlled { border-left: 4px solid #22c55e; }
+.round-card.recurring { border-left: 4px solid #f59e0b; }
+.round-card.active { border-left: 4px solid #3b82f6; }
+.round-head { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 6px; }
+.round-time { color: var(--muted); font-size: 12px; }
+.round-line { font-size: 13px; margin: 4px 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.med-chip, .receipt-chip { background: #f6f8fb; border: 1px solid var(--border); border-radius: 6px; padding: 2px 8px; font-size: 12px; font-style: normal; }
+.receipt-chip.late { background: #fff4e5; border-color: #f59e0b; }
+.muted { color: var(--muted); }
+.detail-actions { margin-top: 8px; }
+</style>

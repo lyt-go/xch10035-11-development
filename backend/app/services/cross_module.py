@@ -162,41 +162,59 @@ class CrossModuleOrchestrator:
         for link in self.CROSS_LINKS:
             if link["source_module"] != module:
                 continue
-            if new_status != link["source_status"]:
+            if not self._status_reached(link, entry, new_status):
                 continue
-            if link.get("auto_create"):
-                tree_code = entry.get("古树编号", "")
-                # 检查是否已存在自动生成的记录
-                existing = [
-                    r for r in store.rows(link["target_module"])
-                    if r.get("古树编号") == tree_code and r.get("监测人") == "系统自动"
-                ]
-                if existing:
-                    continue
-                with store.edit(link["target_module"]):
-                    rows = store.rows(link["target_module"])
-                    new_id = max((int(r.get("id", 0)) for r in rows), default=0) + 1
-                    new_entry = {
-                        "id": new_id,
-                        "status": list(link["auto_create"].get("_statuses", ["已监测"]))[0],
-                        "pending": True,
-                        "abnormal": False,
-                    }
-                    for field, value in link["auto_create"].items():
-                        if isinstance(value, str):
-                            new_entry[field] = value.format(source_id=entry["id"])
-                        else:
-                            new_entry[field] = value
-                    new_entry["古树编号"] = tree_code
-                    # Set the first status from the target module's statuses
-                    new_entry["status"] = "已监测"
-                    rows.append(new_entry)
-                    created.append({
-                        "module": link["target_module"],
-                        "name": link["name"],
-                        "entry": new_entry,
-                    })
+            if link.get("auto_create") and not self._auto_create_exists(link, entry):
+                created.append(self._auto_create(link, entry))
         return created
+
+    @staticmethod
+    def _status_reached(link: dict[str, Any], entry: dict[str, Any], new_status: str) -> bool:
+        if new_status == link["source_status"]:
+            return True
+        # 防治轮次台账已推进到新状态时，源记录的顶层状态可能已随当前轮回写，
+        # 链路触发应跟随任何一轮进入触发状态，而不是只看顶层字段。
+        return any(
+            item.get("状态") == link["source_status"]
+            for item in entry.get("轮次", [])
+        )
+
+    @staticmethod
+    def _tree_code(entry: dict[str, Any]) -> str:
+        return entry.get("古树编号") or entry.get("母树编号") or ""
+
+    def _auto_create_exists(self, link: dict[str, Any], entry: dict[str, Any]) -> bool:
+        tree_code = self._tree_code(entry)
+        return any(
+            row.get("古树编号") == tree_code and row.get("监测人") == "系统自动"
+            for row in store.rows(link["target_module"])
+        )
+
+    def _auto_create(self, link: dict[str, Any], entry: dict[str, Any]) -> dict[str, Any]:
+        tree_code = self._tree_code(entry)
+        with store.edit(link["target_module"]):
+            rows = store.rows(link["target_module"])
+            new_id = max((int(r.get("id", 0)) for r in rows), default=0) + 1
+            new_entry = {
+                "id": new_id,
+                "status": list(link["auto_create"].get("_statuses", ["已监测"]))[0],
+                "pending": True,
+                "abnormal": False,
+            }
+            for field, value in link["auto_create"].items():
+                if isinstance(value, str):
+                    new_entry[field] = value.format(source_id=entry["id"])
+                else:
+                    new_entry[field] = value
+            new_entry["古树编号"] = tree_code
+            # Set the first status from the target module's statuses
+            new_entry["status"] = "已监测"
+            rows.append(new_entry)
+        return {
+            "module": link["target_module"],
+            "name": link["name"],
+            "entry": new_entry,
+        }
 
     def get_all_cross_links_summary(self) -> list[dict[str, Any]]:
         """获取所有跨模块关联概览。"""
